@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Cipher Terminal</title>
+    <style>
+        body {
+            background-color: white;
+            color: black;
+            font-family: 'Courier New', Courier, monospace;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            margin: 0;
+            font-size: 1.5rem;
+        }
+
+        #container {
+            width: 80%;
+            max-width: 800px;
+            text-align: left;
+        }
+
+        .input-line {
+            display: flex;
+            align-items: center;
+            margin-bottom: 10px;
+        }
+
+        input {
+            border: none;
+            outline: none;
+            background: transparent;
+            font-family: inherit;
+            font-size: inherit;
+            color: inherit;
+            width: 100%;
+            caret-color: transparent;
+        }
+
+        .cursor {
+            display: inline-block;
+            width: 10px;
+            height: 1.5rem;
+            background-color: black;
+            margin-left: 2px;
+            animation: blink 1s step-end infinite;
+        }
+
+        .prompt { margin-right: 10px; font-weight: bold; }
+        .hidden { display: none; }
+        .sub-text { color: #888; font-size: 1rem; margin-top: 5px;}
+
+        @keyframes blink { 0%, 100% { opacity: 1; } 50% { opacity: 0; } }
+        @keyframes shake {
+            0% { transform: translateX(0); }
+            25% { transform: translateX(-5px); }
+            50% { transform: translateX(5px); }
+            75% { transform: translateX(-5px); }
+            100% { transform: translateX(0); }
+        }
+        .shake-anim { animation: shake 0.3s ease-in-out; color: red; }
+    </style>
+</head>
+<body>
+
+    <div id="container">
+        <div id="stage-message" class="input-line">
+            <span id="msg-text"></span><span id="msg-cursor" class="cursor"></span>
+            <input type="text" id="input-message" autofocus autocomplete="off" placeholder="Type message...">
+        </div>
+
+        <div id="stage-mode" class="input-line hidden">
+            <span class="prompt">?</span>
+            <span id="mode-text"></span><span id="mode-cursor" class="cursor"></span>
+            <input type="text" id="input-mode" autocomplete="off">
+        </div>
+        <div id="mode-hint" class="hidden sub-text" style="padding-left: 25px;">[E]ncrypt or [D]ecrypt</div>
+
+        <div id="stage-key" class="input-line hidden">
+            <span class="prompt">#</span>
+            <span id="key-text"></span><span id="key-cursor" class="cursor"></span>
+            <input type="text" id="input-key" autocomplete="off">
+        </div>
+
+        <div id="stage-result" class="input-line hidden">
+            <span id="status-line" style="color: #888; font-size: 1rem;"></span><br><br>
+            <span id="result-text"></span>
+        </div>
+        
+        <div id="restart-msg" class="hidden" style="margin-top: 50px; font-size: 1rem; color: #ccc;">
+            (press enter to restart)
+        </div>
+    </div>
+
+    <script>
+        // --- CIPHER SETTINGS ---
+        const ALPHA_L = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
+        const ALPHA_N = "0123456789";
+        const ALPHA_S = "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~ ";
+
+        function getBucket(char) {
+            if (ALPHA_L.includes(char)) return [ALPHA_L, ALPHA_L.indexOf(char)];
+            if (ALPHA_N.includes(char)) return [ALPHA_N, ALPHA_N.indexOf(char)];
+            if (ALPHA_S.includes(char)) return [ALPHA_S, ALPHA_S.indexOf(char)];
+            return [null, null];
+        }
+
+        function getDecimalDigit(num, pos) {
+            let s = num.toFixed(15).split(".")[1].replace(/0+$/, "");
+            if (!s) return 0;
+            if (s.length < 4) return parseInt(s[s.length - 1]);
+            return parseInt(s[(pos - 1) % s.length]);
+        }
+
+        function calculateShift(prev, pos) {
+            let val = prev * pos;
+            val += (pos % 2 === 0) ? prev : -prev;
+            if (prev === 0) prev = 1;
+            let rem = Math.abs(val) % prev;
+            if (rem === 0) rem = pos + 2;
+            let X = val / rem;
+            return Number.isInteger(X) ? Math.floor(X) : getDecimalDigit(X, pos);
+        }
+
+        function runCipher(text, key, mode) {
+            let res = "";
+            let prev = key;
+            for (let i = 0; i < text.length; i++) {
+                let char = text[i];
+                let [bucket, idx] = getBucket(char);
+                if (bucket === null) { res += char; continue; }
+                
+                let shift = calculateShift(prev, i + 1);
+                let size = bucket.length;
+                let newIdx = (mode === 'encrypt') ? (idx + shift) % size : (idx - shift) % size;
+                if (newIdx < 0) newIdx += size;
+                
+                let newChar = bucket[newIdx];
+                res += newChar;
+                prev = (mode === 'encrypt') ? newChar.charCodeAt(0) : char.charCodeAt(0);
+            }
+            return res;
+        }
+
+        // --- UI LOGIC ---
+        const inputMsg = document.getElementById('input-message');
+        const spanMsg = document.getElementById('msg-text');
+        
+        const inputMode = document.getElementById('input-mode');
+        const spanMode = document.getElementById('mode-text');
+        
+        const inputKey = document.getElementById('input-key');
+        const spanKey = document.getElementById('key-text');
+        
+        const stageMsg = document.getElementById('stage-message');
+        const stageMode = document.getElementById('stage-mode');
+        const stageKey = document.getElementById('stage-key');
+        const stageResult = document.getElementById('stage-result');
+        
+        let finalMessage = "";
+        let finalMode = "";
+
+        // Sync inputs
+        inputMsg.addEventListener('input', () => spanMsg.textContent = inputMsg.value);
+        inputMode.addEventListener('input', () => spanMode.textContent = inputMode.value);
+        inputKey.addEventListener('input', () => spanKey.textContent = inputKey.value);
+
+        // 1. MESSAGE ENTER
+        inputMsg.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' && inputMsg.value.trim() !== "") {
+                finalMessage = inputMsg.value;
+                stageMsg.classList.add('hidden');
+                stageMode.classList.remove('hidden');
+                document.getElementById('mode-hint').classList.remove('hidden');
+                inputMode.focus();
+            }
+        });
+
+        // 2. MODE ENTER
+        inputMode.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') {
+                const val = inputMode.value.trim().toLowerCase();
+                if (val !== 'e' && val !== 'd' && val !== 'encrypt' && val !== 'decrypt') {
+                    // Shake
+                    const container = document.getElementById('stage-mode');
+                    container.classList.add('shake-anim');
+                    setTimeout(() => {
+                        container.classList.remove('shake-anim');
+                        inputMode.value = "";
+                        spanMode.textContent = "";
+                    }, 300);
+                    return;
+                }
+                
+                finalMode = (val.startsWith('e')) ? 'encrypt' : 'decrypt';
+                
+                stageMode.classList.add('hidden');
+                document.getElementById('mode-hint').classList.add('hidden');
+                stageKey.classList.remove('hidden');
+                inputKey.focus();
+            }
+        });
+
+        // 3. KEY ENTER
+        inputKey.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') {
+                const val = inputKey.value.trim();
+                if (!/^\d+$/.test(val)) {
+                    const container = document.getElementById('stage-key');
+                    container.classList.add('shake-anim');
+                    setTimeout(() => {
+                        container.classList.remove('shake-anim');
+                        inputKey.value = "";
+                        spanKey.textContent = "";
+                    }, 300);
+                    return;
+                }
+
+                const keyNum = parseInt(val);
+                stageKey.classList.add('hidden');
+                stageResult.classList.remove('hidden');
+
+                const result = runCipher(finalMessage, keyNum, finalMode);
+                
+                document.getElementById('status-line').textContent = `> ${finalMode.toUpperCase()}ING...`;
+                
+                let i = 0;
+                function typeWriter() {
+                    if (i < result.length) {
+                        document.getElementById('result-text').textContent += result.charAt(i);
+                        i++;
+                        setTimeout(typeWriter, 30);
+                    } else {
+                        document.getElementById('restart-msg').classList.remove('hidden');
+                        document.addEventListener('keydown', (e) => { if(e.key==='Enter') location.reload(); });
+                    }
+                }
+                typeWriter();
+            }
+        });
+    </script>
+</body>
+</html>
